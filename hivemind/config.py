@@ -49,12 +49,21 @@ class Settings:
     oauth_jwks: str = ""
     oauth_subject: str = ""
 
+    allowed_origins: tuple[str, ...] = ()
+    trusted_proxies: tuple[str, ...] = ()
+    oauth_allow_es256: bool = False
+    oauth_max_lifetime: int | None = None
+
     @property
     def is_local_only(self) -> bool:
         return self.host in {"127.0.0.1", "localhost", "::1"}
 
 
 def load_settings() -> Settings:
+    def csv(name):
+        return tuple(x.strip() for x in os.getenv(name, "").split(",") if x.strip())
+
+    cap = os.getenv("HIVEMIND_OAUTH_MAX_LIFETIME", "").strip()
     data_dir = os.environ.get("HIVEMIND_DATA_DIR", "").strip()
     token = os.environ.get("HIVEMIND_API_TOKEN", "").strip() or None
     return Settings(
@@ -64,6 +73,10 @@ def load_settings() -> Settings:
         port=_env_int("HIVEMIND_PORT", 8765),
         request_timeout=_env_float("HIVEMIND_REQUEST_TIMEOUT", 90.0),
         max_tokens=_env_int("HIVEMIND_MAX_TOKENS", 1500),
+        allowed_origins=csv("HIVEMIND_ALLOWED_ORIGINS"),
+        trusted_proxies=csv("HIVEMIND_TRUSTED_PROXIES"),
+        oauth_allow_es256=os.getenv("HIVEMIND_OAUTH_ALLOW_ES256", "").lower() in {"1", "true"},
+        oauth_max_lifetime=int(cap) if cap else None,
         oauth_resource=os.environ.get("HIVEMIND_OAUTH_RESOURCE", "").strip(),
         oauth_issuer=os.environ.get("HIVEMIND_OAUTH_ISSUER", "").strip(),
         oauth_jwks=os.environ.get("HIVEMIND_OAUTH_JWKS", "").strip(),

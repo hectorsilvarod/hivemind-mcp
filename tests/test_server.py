@@ -20,7 +20,8 @@ def make_settings(tmp_path, token=None):
 def client(tmp_path, monkeypatch):
     for var in ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "ANTHROPIC_API_KEY"]:
         monkeypatch.delenv(var, raising=False)
-    with TestClient(create_app(make_settings(tmp_path))) as c:
+    with TestClient(create_app(make_settings(tmp_path)), base_url="http://localhost",
+                    client=("127.0.0.1", 5000)) as c:
         yield c
 
 
@@ -197,12 +198,13 @@ def test_transport_contract(client, monkeypatch):
     assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "result": {}}).status_code == 202
     assert rpc(client, "ping", headers={"Origin": "https://other.example"}).status_code == 403
     assert rpc(client, "ping", headers={"Host": "other.example"}).status_code == 401
-    assert rpc(client, "ping", headers={"Origin": "http://testserver"}).status_code == 200
+    assert rpc(client, "ping", headers={"Origin": "http://localhost"}).status_code == 200
     tools = rpc(client, "tools/list", headers=headers).json()["result"]["tools"]
     for tool in tools:
         hints = tool["annotations"]
         assert hints["openWorldHint"] == (tool["name"] == "war_room_run")
-        assert hints["readOnlyHint"] != hints["destructiveHint"]
+        additive = tool["name"] in {"brain_add", "task_create", "task_contribute"}
+        assert hints["destructiveHint"] == (not hints["readOnlyHint"] and not additive)
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "tools/call", "params": {
         "name": "brain_add", "arguments": {"text": "never written"}}}).status_code == 400
     assert call(client, "brain_read")["structuredContent"]["count"] == 0
@@ -227,10 +229,48 @@ def test_failed_session(tmp_path, monkeypatch):
         import json
         seen.append((request.extensions["timeout"]["read"], json.loads(request.content)["max_tokens"]))
         return httpx.Response(429)
-    with TestClient(create_app(make_settings(tmp_path), httpx.MockTransport(handler))) as c:
+    with TestClient(create_app(make_settings(tmp_path), httpx.MockTransport(handler)),
+                    base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
         assert call(c, "war_room_run", {"question": "test", "models": ["test"]})["isError"]
-        assert seen == [(10, 500)]
+        assert seen == [(10, 500)] * 3
         for bad in ({"models": [1]}, {"mode": 1}):
             assert c.post("/api/war-room", json={"question": "test", **bad}).status_code == 400
         (tmp_path / "brain" / "tasks.json").write_text("{")
         assert c.get("/api/status").status_code == 400
+
+
+@pytest.mark.parametrize("public, forwarded", [
+    ("https://brain.example", {"x-forwarded-proto": "https", "x-forwarded-host": "brain.example"}),
+    ("https://node.example.ts.net", {"host": "node.example.ts.net", "x-forwarded-proto": "https"}),
+], ids=["cloudflare-tunnel", "tailscale-funnel"])
+def test_proxy_origin(tmp_path, monkeypatch, public, forwarded):
+    from hivemind.config import load_settings
+    monkeypatch.setenv("HIVEMIND_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("HIVEMIND_API_TOKEN", "local")
+    monkeypatch.setenv("HIVEMIND_TRUSTED_PROXIES", "127.0.0.1/32, ::1")
+    headers = {"Authorization": "Bearer local", "Origin": public, **forwarded}
+    with TestClient(create_app(load_settings()), client=("127.0.0.1", 1)) as c:
+        assert c.get("/api/status", headers=headers).status_code == 200
+        assert rpc(c, "ping", headers=headers).status_code == 200
+        assert rpc(c, "ping", headers={**headers, "Origin": "https://wrong.example"}).status_code == 403
+        assert rpc(c, "ping", headers={**headers, "x-forwarded-proto": "https,http"}).status_code == 403
+    with TestClient(create_app(load_settings()), client=("203.0.113.1", 1)) as c:
+        assert rpc(c, "ping", headers=headers).status_code == 403
+    monkeypatch.setenv("HIVEMIND_ALLOWED_ORIGINS", public + ", https://second.example")
+    with TestClient(create_app(load_settings())) as c:
+        assert rpc(c, "ping", headers={"Origin": public, "Authorization": "Bearer local"}).status_code == 200
+        assert rpc(c, "ping", headers={**headers, "Origin": public + ".other"}).status_code == 403
+
+
+def test_no_test_host_shortcut(tmp_path, client):
+    with TestClient(create_app(make_settings(tmp_path))) as c:
+        assert c.get("/api/status").status_code == 401
+    assert "start of each conversation" in rpc(client, "initialize").json()["result"]["instructions"]
+
+
+def test_replay_across_interfaces(client):
+    args = {"question": "Demo?", "mode": "demo"}
+    result = client.post("/api/war-room", json=args, headers={"Idempotency-Key": "sample"})
+    replay = call(client, "war_room_run", {**args, "idempotency_key": "sample"})
+    assert result.json()["session_id"] == replay["structuredContent"]["session_id"]
+    assert len(client.get("/api/war-room").json()["sessions"]) == 1

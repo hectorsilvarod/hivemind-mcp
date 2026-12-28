@@ -16,6 +16,8 @@ Backends:
 from __future__ import annotations
 
 import asyncio
+import time
+from email.utils import parsedate_to_datetime
 import json
 import math
 import os
@@ -175,7 +177,21 @@ def resolve_models(mode: str | None, models: list[str] | None) -> tuple[str, lis
 
 
 async def _post_json(client: httpx.AsyncClient, url: str, headers: dict, payload: dict) -> dict:
-    resp = await client.post(url, headers=headers, json=payload)
+    for attempt in range(3):
+        resp = await client.post(url, headers=headers, json=payload)
+        if attempt == 2 or not (resp.status_code == 429 or 500 <= resp.status_code < 600):
+            break
+        delay = 0.25 * 2**attempt
+        retry = resp.headers.get("retry-after")
+        if retry:
+            try:
+                seconds = int(retry) if retry.isdecimal() else parsedate_to_datetime(retry).timestamp() - time.time()
+                delay = max(delay, seconds)
+            except (ValueError, TypeError, OverflowError, OSError):
+                pass
+        if delay > 5:
+            break  # Respect longer cooldowns without blocking this request.
+        await asyncio.sleep(delay)
     resp.raise_for_status()
     data = resp.json()
     if not isinstance(data, dict) or data.get("error"):
@@ -415,7 +431,48 @@ class WarRoom:
         if self.max_tokens <= 0:
             self.max_tokens = 1500
 
+        self._runs: dict[str, tuple[str, asyncio.Task, float]] = {}
+
     async def run(
+        self,
+        question: str,
+        models: list[str] | None = None,
+        mode: str | None = "auto",
+        save_to_brain: bool = False,
+        use_brain_context: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict:
+        args = (question, models, mode, save_to_brain, use_brain_context)
+        if idempotency_key is None:
+            return await self._run(*args)
+        if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key):
+            raise WarRoomError("Invalid idempotency key.")
+        fingerprint = json.dumps(args, sort_keys=True)
+        now = time.monotonic()
+        # Single event loop: reserve the key before the first await.
+        for key, (_, previous, expires) in list(self._runs.items()):
+            if previous.done() and expires <= now:
+                del self._runs[key]
+        if idempotency_key in self._runs:
+            original, task, _ = self._runs[idempotency_key]
+            if original != fingerprint:
+                raise WarRoomError("Idempotency key already used with different parameters.")
+        else:
+            if len(self._runs) >= 128:
+                raise WarRoomError("Too many recent runs. Try again later.")
+            task = asyncio.create_task(self._run(*args))
+            self._runs[idempotency_key] = (fingerprint, task, float("inf"))
+
+            def finish(done):
+                if done.cancelled() or done.exception() is not None:
+                    self._runs.pop(idempotency_key, None)
+                else:
+                    self._runs[idempotency_key] = (fingerprint, done, time.monotonic() + 600)
+
+            task.add_done_callback(finish)
+        return await asyncio.shield(task)
+
+    async def _run(
         self,
         question: str,
         models: list[str] | None = None,

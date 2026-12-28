@@ -37,7 +37,8 @@ def dashboard(tmp_path, monkeypatch):
 def test_dark_dashboard(dashboard):
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as pw:
-        browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
+        browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"),
+                                     executable_path=os.getenv("BROWSER_EXECUTABLE"))
         page = browser.new_page(color_scheme="dark")
         page.set_default_timeout(6000)
         errors = []

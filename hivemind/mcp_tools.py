@@ -146,6 +146,7 @@ TOOLS: list[dict] = [
         "inputSchema": _schema(
             {
                 "question": {"type": "string"},
+                "idempotency_key": {"type": "string", "description": "Reuse for retries of one run only."},
                 "models": {"type": "array", "items": {"type": "string"}, "description": "Optional model ids, e.g. openai/gpt-4o or gemini:gemini-2.5-flash."},
                 "mode": {"type": "string", "enum": ["auto", "demo", "openrouter", "direct"], "default": "auto"},
                 "save_to_brain": {"type": "boolean", "default": False},
@@ -167,7 +168,8 @@ TOOLS: list[dict] = [
 for tool in TOOLS:
     hints = tool.setdefault("annotations", {})
     hints.setdefault("readOnlyHint", False)
-    hints["destructiveHint"] = not hints["readOnlyHint"]
+    additive = tool["name"] in {"brain_add", "task_create", "task_contribute"}
+    hints["destructiveHint"] = not (hints["readOnlyHint"] or additive)
     hints["openWorldHint"] = tool["name"] == "war_room_run"
 
 TOOL_NAMES = {t["name"] for t in TOOLS}
@@ -279,6 +281,7 @@ async def call_tool(services: Services, name: str, arguments: dict | None) -> tu
             session = await war.run(
                 _str(args, "question", required=True),
                 models=models or None,
+                idempotency_key=_str(args, "idempotency_key"),
                 mode=_str(args, "mode", "auto") or "auto",
                 save_to_brain=_bool(args, "save_to_brain", False),
             )

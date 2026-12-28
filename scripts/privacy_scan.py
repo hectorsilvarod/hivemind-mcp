@@ -69,6 +69,10 @@ def main() -> int:
     if args.deny_file:
         denied += [line.strip().casefold() for line in args.deny_file.read_text().splitlines() if line.strip()]
 
+    if not any(denied):
+        print("WARNING: No external deny terms loaded. Personal names are NOT checked. "
+              "Set HIVEMIND_DENY_FILE or use --deny-file.", file=sys.stderr)
+
     hits = 0
 
     def report(name: str, line: int, rule: str) -> None:
