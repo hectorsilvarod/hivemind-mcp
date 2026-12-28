@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hivemind · Shared AI Brain</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🧠</span>
+      <div>
+        <h1>Hivemind</h1>
+        <p class="muted">Shared Git-backed brain + AI War Room</p>
+      </div>
+    </div>
+    <div class="status-pills" id="status-pills"></div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="brain" role="tab">Shared Brain</button>
+    <button class="tab" data-tab="war" role="tab">AI War Room</button>
+    <button class="tab" data-tab="tasks" role="tab">Handoff Board</button>
+    <button class="tab" data-tab="connect" role="tab">Connect AIs</button>
+  </nav>
+
+  <main>
+    <!-- Shared Brain -->
+    <section id="tab-brain" class="panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Add a memory</h2>
+          <form id="add-form" class="stack">
+            <textarea id="add-text" rows="3" maxlength="1000" placeholder="One short fact, preference, or decision…" required></textarea>
+            <div class="row">
+              <label>Source
+                <select id="add-source">
+                  <option value="user">user</option>
+                  <option value="chatgpt">chatgpt</option>
+                  <option value="gemini">gemini</option>
+                  <option value="grok">grok</option>
+                  <option value="claude">claude</option>
+                  <option value="war-room">war-room</option>
+                </select>
+              </label>
+              <label>Category
+                <input id="add-category" list="category-list" value="notes" placeholder="notes, profile, decisions, or a project">
+                <datalist id="category-list">
+                  <option value="notes"></option>
+                  <option value="profile"></option>
+                  <option value="decisions"></option>
+                </datalist>
+              </label>
+              <button class="btn primary" type="submit">Save memory</button>
+            </div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Search &amp; filter</h2>
+          <div class="stack">
+            <input id="search-q" type="search" placeholder="Search memories…">
+            <div class="chips" id="source-chips">
+              <button class="chip active" data-source="">all</button>
+              <button class="chip" data-source="chatgpt">chatgpt</button>
+              <button class="chip" data-source="gemini">gemini</button>
+              <button class="chip" data-source="grok">grok</button>
+              <button class="chip" data-source="claude">claude</button>
+              <button class="chip" data-source="user">user</button>
+              <button class="chip" data-source="war-room">war-room</button>
+            </div>
+            <div class="row">
+              <button class="btn" id="undo-btn" title="Revert the most recent change">↩ Undo last change</button>
+              <button class="btn ghost" id="history-btn">Git history</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Memories <span class="muted" id="brain-count"></span></h2>
+        </div>
+        <div id="brain-list" class="list"></div>
+      </div>
+
+      <div class="card hidden" id="history-card">
+        <div class="card-head">
+          <h2>Git history</h2>
+          <button class="btn ghost" id="history-close">Close</button>
+        </div>
+        <div id="history-list" class="list"></div>
+      </div>
+    </section>
+
+    <!-- War Room -->
+    <section id="tab-war" class="panel">
+      <div class="card">
+        <h2>Ask the AI War Room</h2>
+        <p class="muted">Stage 1: every model answers independently in parallel. Stage 2: anonymous cross-critique and ranking. Stage 3: one synthesized verdict.</p>
+        <form id="war-form" class="stack">
+          <textarea id="war-question" rows="3" placeholder="What should the council decide?" required></textarea>
+          <div class="row">
+            <label>Mode
+              <select id="war-mode">
+                <option value="auto">Auto (use keys if present, else Demo)</option>
+                <option value="demo">Demo Mode (offline, no keys)</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="direct">Direct provider keys</option>
+              </select>
+            </label>
+            <label class="grow">Models (optional, comma-separated)
+              <input id="war-models" placeholder="e.g. openai/gpt-4o, google/gemini-2.5-flash">
+            </label>
+            <label class="check"><input type="checkbox" id="war-save" checked> Save verdict to brain</label>
+            <button class="btn primary" type="submit" id="war-run">Run War Room</button>
+          </div>
+        </form>
+        <p class="muted" id="war-availability"></p>
+      </div>
+      <div id="war-result"></div>
+      <div class="card">
+        <h2>Past debates</h2>
+        <div id="war-history" class="list"></div>
+      </div>
+    </section>
+
+    <!-- Handoff board -->
+    <section id="tab-tasks" class="panel">
+      <div class="card">
+        <h2>Post a handoff task</h2>
+        <p class="muted">Any connected AI can pick up open tasks and add its contribution, with no API keys needed.</p>
+        <form id="task-form" class="stack">
+          <input id="task-title" placeholder="Task title" required maxlength="200">
+          <textarea id="task-prompt" rows="2" placeholder="What should the other AIs work on?" required></textarea>
+          <div class="row">
+            <label>Created by
+              <select id="task-by">
+                <option value="user">user</option>
+                <option value="chatgpt">chatgpt</option>
+                <option value="gemini">gemini</option>
+                <option value="grok">grok</option>
+                <option value="claude">claude</option>
+              </select>
+            </label>
+            <button class="btn primary" type="submit">Create task</button>
+            <span class="spacer"></span>
+            <div class="chips" id="task-filter">
+              <button type="button" class="chip active" data-status="all">all</button>
+              <button type="button" class="chip" data-status="open">open</button>
+              <button type="button" class="chip" data-status="resolved">resolved</button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div id="task-list" class="stack"></div>
+    </section>
+
+    <!-- Connect -->
+    <section id="tab-connect" class="panel">
+      <div class="card">
+        <h2>Your MCP endpoint</h2>
+        <div class="row">
+          <code id="mcp-url" class="url">/mcp</code>
+          <button class="btn" data-copy="mcp-url">Copy</button>
+        </div>
+        <p class="muted" id="auth-note"></p>
+        <p class="muted">Cloud AI apps (ChatGPT, Gemini, Claude, Grok) connect from their own servers, so they need a public HTTPS address. Expose this local server with a tunnel and set <code>HIVEMIND_API_TOKEN</code> before doing so.</p>
+      </div>
+      <div class="grid-2" id="connect-cards"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <dialog id="token-dialog">
+    <form method="dialog" class="stack">
+      <h2>Access token required</h2>
+      <p class="muted">This server requires <code>HIVEMIND_API_TOKEN</code>. Paste it to use the dashboard. It stays in this browser only.</p>
+      <input id="token-input" type="password" autocomplete="off">
+      <button class="btn primary" value="ok">Unlock</button>
+    </form>
+  </dialog>
+  <script src="/static/app.js"><\/script>
+</body>
+</html>
