@@ -44,6 +44,10 @@ class Settings:
     port: int
     request_timeout: float
     max_tokens: int
+    oauth_resource: str = ""
+    oauth_issuer: str = ""
+    oauth_jwks: str = ""
+    oauth_subject: str = ""
 
     @property
     def is_local_only(self) -> bool:
@@ -60,4 +64,8 @@ def load_settings() -> Settings:
         port=_env_int("HIVEMIND_PORT", 8765),
         request_timeout=_env_float("HIVEMIND_REQUEST_TIMEOUT", 90.0),
         max_tokens=_env_int("HIVEMIND_MAX_TOKENS", 1500),
+        oauth_resource=os.environ.get("HIVEMIND_OAUTH_RESOURCE", "").strip(),
+        oauth_issuer=os.environ.get("HIVEMIND_OAUTH_ISSUER", "").strip(),
+        oauth_jwks=os.environ.get("HIVEMIND_OAUTH_JWKS", "").strip(),
+        oauth_subject=os.environ.get("HIVEMIND_OAUTH_SUBJECT", "").strip(),
     )

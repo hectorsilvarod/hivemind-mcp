@@ -184,3 +184,53 @@ def test_dashboard_and_rest_routes(client):
     assert client.get(f"/api/war-room/{sid}").status_code == 200
     assert client.get("/api/war-room").json()["sessions"]
     assert client.get("/api/war-room/wr-missing").status_code == 404
+
+
+def test_transport_contract(client, monkeypatch):
+    version = "2025-11-25"
+    headers = {"MCP-Protocol-Version": version, "Accept": "application/json, text/event-stream"}
+    assert rpc(client, "initialize", {"protocolVersion": "future"}).headers["MCP-Protocol-Version"] == version
+    assert rpc(client, "ping", headers={"MCP-Protocol-Version": "invalid"}).status_code == 400
+    assert client.get("/mcp", headers=headers).status_code == 405
+    assert client.post("/mcp", headers=headers, json=[{}]).status_code == 400
+    assert client.post("/mcp", content="{}").status_code == 415
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "result": {}}).status_code == 202
+    assert rpc(client, "ping", headers={"Origin": "https://other.example"}).status_code == 403
+    assert rpc(client, "ping", headers={"Host": "other.example"}).status_code == 401
+    assert rpc(client, "ping", headers={"Origin": "http://testserver"}).status_code == 200
+    tools = rpc(client, "tools/list", headers=headers).json()["result"]["tools"]
+    for tool in tools:
+        hints = tool["annotations"]
+        assert hints["openWorldHint"] == (tool["name"] == "war_room_run")
+        assert hints["readOnlyHint"] != hints["destructiveHint"]
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "tools/call", "params": {
+        "name": "brain_add", "arguments": {"text": "never written"}}}).status_code == 400
+    assert call(client, "brain_read")["structuredContent"]["count"] == 0
+    assert rpc(client, "tools/call", {"name": "brain_read", "arguments": []}).json()["result"]["isError"]
+    assert rpc(client, "ping", []).json()["error"]["code"] == -32602
+    for raw in (b"\xff", b'{"id":NaN}', br'{"method":"\ud800"}'):
+        assert client.post("/mcp", content=raw, headers={"content-type": "application/json"}).status_code == 400
+
+    def fail(*args):
+        raise RuntimeError("private details")
+    monkeypatch.setattr(client.app.state.services.brain, "read", fail)
+    failure = rpc(client, "tools/call", {"name": "brain_read"})
+    assert failure.json()["error"]["code"] == -32603 and "private" not in failure.text
+
+
+def test_failed_session(tmp_path, monkeypatch):
+    import httpx
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    seen = []
+
+    def handler(request):
+        import json
+        seen.append((request.extensions["timeout"]["read"], json.loads(request.content)["max_tokens"]))
+        return httpx.Response(429)
+    with TestClient(create_app(make_settings(tmp_path), httpx.MockTransport(handler))) as c:
+        assert call(c, "war_room_run", {"question": "test", "models": ["test"]})["isError"]
+        assert seen == [(10, 500)]
+        for bad in ({"models": [1]}, {"mode": 1}):
+            assert c.post("/api/war-room", json={"question": "test", **bad}).status_code == 400
+        (tmp_path / "brain" / "tasks.json").write_text("{")
+        assert c.get("/api/status").status_code == 400

@@ -67,3 +67,11 @@ def test_undo_reverts_task_change(board):
     board.add_contribution(task["id"], "claude", "idea")
     board.brain.undo()
     assert board.get_task(task["id"])["contributions"] == []
+
+
+@pytest.mark.parametrize("broken", ["{", "null", '{"tasks":[null]}'])
+def test_preserve_damaged_board(board, broken):
+    board.path.write_text(broken)
+    with pytest.raises(TaskError):
+        board.create_task("Example", "Question")
+    assert board.path.read_text() == broken

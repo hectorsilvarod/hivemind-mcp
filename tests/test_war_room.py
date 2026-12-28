@@ -202,3 +202,43 @@ def test_synthesis_failure_falls_back_to_top_answer(brain, monkeypatch):
         "Q?", models=["m/one", "m/two"], mode="openrouter"))
     assert session["status"] == "partial"
     assert session["stage3_synthesis"]["verdict"] == "answer from m/two"
+
+
+@pytest.mark.parametrize("response, hint", [
+    (httpx.Response(401, text="private details"), "credentials"),
+    (httpx.Response(429, text="private details"), "quota"),
+    (httpx.Response(503, text="private details"), "Try later"),
+    (httpx.Response(302), "HTTP 302"),
+    (httpx.Response(200, text="<html>private details"), "invalid"),
+    (httpx.Response(200, json={"error": "private details"}), "invalid"),
+    (httpx.Response(200, json={"choices": []}), "invalid"),
+    (_chat_reply(" "), "empty"),
+    (httpx.ReadTimeout("private details"), "timed out"),
+    (httpx.ConnectError("private details"), "reach"),
+])
+def test_safe_failure(brain, monkeypatch, response, hint):
+    monkeypatch.setenv("XAI_API_KEY", "test")
+    def handler(request):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    room = WarRoom(brain, transport=httpx.MockTransport(handler))
+    session = run(room.run("question"))
+    assert session["status"] == "failed"
+    assert hint in session["stage1_answers"][0]["error"]
+    assert "private details" not in json.dumps(room.get_session(session["session_id"]))
+
+
+def test_invalid_synthesis_fields(brain, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("HIVEMIND_REQUEST_TIMEOUT", "nan")
+    monkeypatch.setenv("HIVEMIND_MAX_TOKENS", "bad")
+    def handler(request):
+        return _chat_reply(json.dumps({"verdict": "Yes", "agreement_score": "nan",
+                                       "next_steps": "invalid", "key_disagreements": None}))
+    room = WarRoom(brain, transport=httpx.MockTransport(handler))
+    assert room.timeout == 90 and room.max_tokens == 1500
+    result = run(room.run("question"))["stage3_synthesis"]
+    assert result["verdict"] == "Yes" and result["agreement_score"] == 1
+    assert result["next_steps"] == result["key_disagreements"] == []
