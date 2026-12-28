@@ -2,13 +2,14 @@
 """Scan Git-tracked files for secrets and personal information.
 
 Only the file, line number, and rule name are printed, never the matched value.
-Personal names are assembled from fragments so this script does not contain them.
+Private terms can be supplied from outside the source tree.
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import os
 import re
 import subprocess
 import sys
@@ -37,18 +38,6 @@ RULES = {
 # Placeholder addresses that are safe to publish.
 ALLOWED_EMAILS = {"user" + "@" + "example.com", "hivemind" + "@" + "example.com"}
 
-# Personal terms, split so the scanner source itself stays clean.
-PERSONAL_TERMS = [
-    "hec" + "tor",
-    "sil" + "va",
-    "rod" + "riguez",
-    "mab" + "el",
-    "arau" + "jo",
-    "tam" + "pa",
-    "icl" + "oud.com",
-    "gma" + "il.com",
-]
-
 FORBIDDEN_FILES = [
     ".env",
     "*.log",
@@ -74,7 +63,9 @@ def main() -> int:
         print("No tracked files found. Stage or commit files before scanning.", file=sys.stderr)
         return 2
 
-    denied = list(PERSONAL_TERMS)
+    denied = []
+    if location := os.getenv("HIVEMIND_DENY_FILE"):
+        denied.extend(line.strip().casefold() for line in Path(location).read_text().splitlines())
     if args.deny_file:
         denied += [line.strip().casefold() for line in args.deny_file.read_text().splitlines() if line.strip()]
 
