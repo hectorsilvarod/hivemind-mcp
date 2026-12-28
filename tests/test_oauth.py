@@ -75,6 +75,11 @@ def test_protected_resource(config, monkeypatch):
     ({"scope": ["hivemind", 7]}, 403),
     ({"scp": "hivemind.extra"}, 403),
     ({"scope": "other", "scp": "hivemind"}, 403),
+    ({"scope": None, "scp": ["hivemind"]}, 200),
+    ({"scope": None, "scp": "other hivemind"}, 200),
+    ({"scope": None, "scp": ["other"]}, 403),
+    ({"scope": None}, 403),
+    ({"scope": "", "scp": "hivemind"}, 403),
 ])
 def test_scope_forms(config, claims, status, monkeypatch):
     from hivemind.oauth import OAuth

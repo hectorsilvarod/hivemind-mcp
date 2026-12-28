@@ -249,7 +249,9 @@ def test_invalid_synthesis_fields(brain, monkeypatch):
     (429, "300", []), (401, None, []),
 ])
 def test_retry_bounds(code, retry, delays, monkeypatch):
+    from hivemind import war_room
     from hivemind.war_room import _post_json
+    monkeypatch.setattr(war_room.random, "uniform", lambda low, high: 0.0)
     waits = []
     calls = []
     async def pause(seconds):
@@ -278,3 +280,91 @@ def test_concurrent_replay(brain):
             await submit("different")
         assert len(brain.list_entries()) == 1
     run(exercise())
+
+
+def test_failed_session_is_not_cached(brain, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    calls = []
+    failing = True
+
+    def handler(request):
+        calls.append(request)
+        if failing:
+            return httpx.Response(401)
+        return _chat_reply(json.dumps({"verdict": "Recovered", "agreement_score": 0.8}))
+
+    room = WarRoom(brain, transport=httpx.MockTransport(handler))
+
+    async def exercise():
+        nonlocal failing
+
+        async def submit():
+            return await room.run("Try again", mode="direct", idempotency_key="recover")
+
+        first, concurrent = await asyncio.gather(submit(), submit())
+        assert first == concurrent
+        assert first["status"] == "failed"
+        await asyncio.sleep(0)
+        assert "recover" not in room._runs
+        failed_calls = len(calls)
+        assert failed_calls == 1
+
+        failing = False
+        recovered = await submit()
+        assert recovered["status"] == "completed"
+        assert len(calls) > failed_calls
+        recovered_calls = len(calls)
+        assert await submit() == recovered
+        assert len(calls) == recovered_calls
+
+    run(exercise())
+
+
+def test_idempotency_normalizes_question_whitespace(brain):
+    room = WarRoom(brain)
+
+    async def exercise():
+        async def submit(question):
+            return await room.run(question, mode="demo", save_to_brain=True, idempotency_key="spaces")
+
+        first, second = await asyncio.gather(submit("same question"), submit("  same   question  "))
+        assert first == second == await submit("same\n\tquestion")
+        assert first["question"] == "same question"
+        assert len(brain.list_entries()) == 1
+        with pytest.raises(WarRoomError, match="different parameters"):
+            await submit("different question")
+
+    run(exercise())
+
+
+@pytest.mark.parametrize("code", [429, 503])
+@pytest.mark.parametrize("retry, base", [(None, [.25, .5]), ("1", [1, 1]), ("5", [5, 5])])
+@pytest.mark.parametrize("fraction", [0.0, 0.5, 1.0])
+def test_retry_jitter_is_bounded(code, retry, base, fraction, monkeypatch):
+    from hivemind import war_room
+
+    waits = []
+    bounds = []
+
+    async def pause(seconds):
+        waits.append(seconds)
+
+    def uniform(low, high):
+        bounds.append((low, high))
+        return low + (high - low) * fraction
+
+    monkeypatch.setattr(asyncio, "sleep", pause)
+    monkeypatch.setattr(war_room.random, "uniform", uniform)
+
+    def handler(request):
+        return httpx.Response(code, headers={"Retry-After": retry} if retry else {})
+
+    async def send():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await war_room._post_json(client, "https://provider.example", {}, {})
+
+    with pytest.raises(httpx.HTTPStatusError):
+        run(send())
+    assert bounds == [(0, delay * .25) for delay in base]
+    assert waits == pytest.approx([min(5, delay + delay * .25 * fraction) for delay in base])
+    assert all(delay <= wait <= min(5, delay * 1.25) for delay, wait in zip(base, waits))

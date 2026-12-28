@@ -74,7 +74,9 @@ class OAuth:
             return 503
         except (jwt.PyJWTError, ValueError, TypeError, OverflowError):
             return 401
-        scope = claims.get("scope", claims.get("scp"))
+        scope = claims.get("scope")
+        if scope is None:
+            scope = claims.get("scp")
         if isinstance(scope, str):
             scope = scope.split()
         if not isinstance(scope, list) or not all(isinstance(item, str) for item in scope):

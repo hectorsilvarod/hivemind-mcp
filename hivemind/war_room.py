@@ -21,6 +21,7 @@ from email.utils import parsedate_to_datetime
 import json
 import math
 import os
+import random
 import re
 import secrets
 import string
@@ -191,7 +192,8 @@ async def _post_json(client: httpx.AsyncClient, url: str, headers: dict, payload
                 pass
         if delay > 5:
             break  # Respect longer cooldowns without blocking this request.
-        await asyncio.sleep(delay)
+        jitter = random.uniform(0, delay * 0.25)
+        await asyncio.sleep(min(5.0, delay + jitter))
     resp.raise_for_status()
     data = resp.json()
     if not isinstance(data, dict) or data.get("error"):
@@ -447,11 +449,16 @@ class WarRoom:
             return await self._run(*args)
         if not isinstance(idempotency_key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key):
             raise WarRoomError("Invalid idempotency key.")
-        fingerprint = json.dumps(args, sort_keys=True)
+        normalized_question = " ".join(question.split()) if isinstance(question, str) else question
+        fingerprint = json.dumps((normalized_question, *args[1:]), sort_keys=True)
         now = time.monotonic()
         # Single event loop: reserve the key before the first await.
         for key, (_, previous, expires) in list(self._runs.items()):
-            if previous.done() and expires <= now:
+            if not previous.done():
+                continue
+            failed = (not previous.cancelled() and previous.exception() is None
+                      and previous.result().get("status") == "failed")
+            if expires <= now or failed:
                 del self._runs[key]
         if idempotency_key in self._runs:
             original, task, _ = self._runs[idempotency_key]
@@ -464,7 +471,11 @@ class WarRoom:
             self._runs[idempotency_key] = (fingerprint, task, float("inf"))
 
             def finish(done):
-                if done.cancelled() or done.exception() is not None:
+                current = self._runs.get(idempotency_key)
+                if current is None or current[1] is not done:
+                    return
+                if (done.cancelled() or done.exception() is not None
+                        or done.result().get("status") == "failed"):
                     self._runs.pop(idempotency_key, None)
                 else:
                     self._runs[idempotency_key] = (fingerprint, done, time.monotonic() + 600)
