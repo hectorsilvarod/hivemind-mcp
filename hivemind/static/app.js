@@ -17,16 +17,22 @@
     toast._h = setTimeout(() => t.classList.add("hidden"), 3200);
   }
 
+  let promptPending;
   function askToken() {
-    return new Promise((resolve) => {
+    if (promptPending) return promptPending;
+    promptPending = new Promise((resolve) => {
       const dlg = $("#token-dialog");
+      dlg.returnValue = "";
       dlg.showModal();
       dlg.addEventListener("close", () => {
-        const v = $("#token-input").value.trim();
+        const v = dlg.returnValue === "ok" ? $("#token-input").value.trim() : "";
+        $("#token-input").value = "";
+        promptPending = null;
         if (v) localStorage.setItem(TOKEN_KEY, v);
         resolve(v);
       }, { once: true });
     });
+    return promptPending;
   }
 
   async function api(path, options = {}, retried = false) {
@@ -35,8 +41,10 @@
     if (token) headers["Authorization"] = "Bearer " + token;
     const res = await fetch(path, Object.assign({}, options, { headers }));
     if (res.status === 401 && !retried) {
-      localStorage.removeItem(TOKEN_KEY);
-      await askToken();
+      if (token === localStorage.getItem(TOKEN_KEY)) {
+        localStorage.removeItem(TOKEN_KEY);
+        if (!await askToken()) throw new Error("Access token required");
+      }
       return api(path, options, true);
     }
     let data = null;
@@ -52,21 +60,41 @@
   };
   const srcTag = (s) => '<span class="tag ' + esc(s) + '">' + esc(s) + "</span>";
 
+  const viewKey = "hivemind_view";
+  const advanced = () => document.body.dataset.view === "advanced";
+  function setView(view) {
+    document.body.dataset.view = view === "advanced" ? "advanced" : "simple";
+    $$(".switch button").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.view === document.body.dataset.view);
+    });
+    if (!advanced() && sourceFilter) $('#source-chips [data-source=""]').click();
+  }
+  $$(".switch button").forEach((btn) => btn.addEventListener("click", () => {
+    setView(btn.dataset.view);
+    localStorage.setItem(viewKey, document.body.dataset.view);
+  }));
+  setView(localStorage.getItem(viewKey));
+
   // ---------------- tabs
+  $(".tab.active").setAttribute("aria-current", "page");
   $$(".tab").forEach((btn) => btn.addEventListener("click", () => {
-    $$(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+    $("#toast").classList.add("hidden");
+    $$(".tab").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-current", b === btn ? "page" : "false");
+    });
     $$(".panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + btn.dataset.tab));
+    if (btn.dataset.tab === "brain") loadBrain();
     if (btn.dataset.tab === "war") loadWarHistory();
     if (btn.dataset.tab === "tasks") loadTasks();
     if (btn.dataset.tab === "connect") loadStatus();
   }));
 
   // ---------------- status
-  let statusCache = null;
+
   async function loadStatus() {
     try {
       const s = await api("/api/status");
-      statusCache = s;
       const wr = s.war_room || {};
       $("#status-pills").innerHTML =
         '<span class="pill">memories <b>' + esc(s.brain.entries) + "</b></span>" +
@@ -100,7 +128,7 @@
         '<div class="item"><div class="meta">' + srcTag(e.source) +
         '<span class="tag">' + esc(e.category) + "</span><span>" + esc(e.id) + "</span><span>" + esc(fmtTime(e.timestamp)) + "</span>" +
         '<span class="spacer"></span><button class="btn small danger" data-del="' + esc(e.id) + '">Delete</button></div>' +
-        '<div class="text">' + esc(e.text) + "</div></div>").join("") : '<div class="empty">No memories yet. Add one above, or let a connected AI save one.</div>';
+        '<div class="text">' + esc(e.text) + "</div></div>").join("") : '<div class="empty">' + (q || sourceFilter ? "No matches. Try another search or source." : "Your saved memories will appear here.") + '</div>';
     } catch (e) { toast(e.message, true); }
   }
 
@@ -115,7 +143,8 @@
     ev.preventDefault();
     try {
       const r = await api("/api/brain", { method: "POST", body: JSON.stringify({
-        text: $("#add-text").value, source: $("#add-source").value, category: $("#add-category").value || "notes" }) });
+        text: $("#add-text").value, source: advanced() ? $("#add-source").value : "user",
+        category: advanced() ? $("#add-category").value || "notes" : "notes" }) });
       $("#add-text").value = "";
       toast("Saved " + r.entry.id + " · commit " + r.commit);
       loadBrain(); loadStatus();
@@ -171,6 +200,7 @@
       '<p><b>Question:</b> ' + esc(s.question) + "</p>" + (s.note ? '<p class="muted">' + esc(s.note) + "</p>" : "") +
       (s.error ? '<p class="muted">' + esc(s.error) + "</p>" : "");
 
+    html += '<div class="' + (s.stage3_synthesis ? "advanced" : "") + '">';
     html += '<div class="stage"><h3 class="stage-title"><span class="stage-num">0</span> Shared Brain context (' + (s.brain_context || []).length + ")</h3>";
     html += (s.brain_context || []).length ? '<div class="list">' + s.brain_context.map((c) =>
       '<div class="item"><div class="meta">' + srcTag(c.source) + '<span class="tag">' + esc(c.category) + "</span></div>" + esc(c.text) + "</div>").join("") + "</div>"
@@ -190,9 +220,10 @@
         (c.ranking && c.ranking.length ? '<p class="muted">Ranking: ' + esc(c.ranking.join(" > ")) + "</p>" : "") + "</div>").join("")
         : '<div class="empty">No critiques.</div>') + "</div></div>";
 
+    html += "</div>";
     if (s.stage3_synthesis) {
       const pct = Math.round((st3.agreement_score || 0) * 100);
-      html += '<div class="stage"><h3 class="stage-title"><span class="stage-num">3</span> Final verdict</h3><div class="verdict">' +
+      html += '<div class="stage"><h3 class="stage-title"><span class="stage-num advanced">3</span> Final verdict</h3><div class="verdict">' +
         '<div class="meta row" style="align-items:center"><span class="muted">Chair: ' + esc(st3.chair) + "</span>" +
         (st3.saved_to_brain ? '<span class="tag ok">✓ Saved to brain · ' + esc(st3.saved_to_brain) + "</span>" : '<span class="tag">not saved</span>') +
         (s.demo ? '<span class="tag demo">Demo Mode output</span>' : "") + "</div>" +
@@ -205,6 +236,7 @@
     }
     html += "</div>";
     $("#war-result").innerHTML = html;
+    $("#war-result").scrollIntoView({ block: "start" });
   }
 
   $("#war-form").addEventListener("submit", async (ev) => {
@@ -214,7 +246,7 @@
     try {
       const models = $("#war-models").value.split(",").map((m) => m.trim()).filter(Boolean);
       const s = await api("/api/war-room", { method: "POST", body: JSON.stringify({
-        question: $("#war-question").value, mode: $("#war-mode").value, models, save_to_brain: $("#war-save").checked }) });
+        question: $("#war-question").value, mode: $("#war-mode").value, models: advanced() ? models : [], save_to_brain: $("#war-save").checked }) });
       renderWar(s);
       loadWarHistory(); loadStatus();
     } catch (e) { toast(e.message, true); }
@@ -235,7 +267,7 @@
   $("#war-history").addEventListener("click", async (ev) => {
     const id = ev.target.dataset && ev.target.dataset.session;
     if (!id) return;
-    try { renderWar(await api("/api/war-room/" + encodeURIComponent(id))); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    try { renderWar(await api("/api/war-room/" + encodeURIComponent(id))); }
     catch (e) { toast(e.message, true); }
   });
 
@@ -262,7 +294,7 @@
   $("#task-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
-      await api("/api/tasks", { method: "POST", body: JSON.stringify({ title: $("#task-title").value, prompt: $("#task-prompt").value, created_by: $("#task-by").value }) });
+      await api("/api/tasks", { method: "POST", body: JSON.stringify({ title: $("#task-title").value, prompt: $("#task-prompt").value, created_by: advanced() ? $("#task-by").value : "user" }) });
       $("#task-title").value = ""; $("#task-prompt").value = "";
       toast("Task created"); loadTasks(); loadStatus();
     } catch (e) { toast(e.message, true); }
@@ -292,15 +324,17 @@
 
   // ---------------- connect
   function renderConnect(s) {
-    const url = location.origin + "/mcp";
+    const url = s.oauth_resource || location.origin + "/mcp";
     $("#mcp-url").textContent = url;
-    $("#auth-note").textContent = s.auth_required
-      ? "This server requires a bearer token. Clients that support custom headers send Authorization: Bearer <token>. Clients that only accept a URL can use " + url + "/<token>."
-      : "Local dev mode: no token needed from this computer. Set HIVEMIND_API_TOKEN before exposing the server through a tunnel.";
+    $("#auth-note").textContent = s.oauth_resource
+      ? "OAuth enabled for MCP. Sign in with the configured provider. The dashboard uses its own access token."
+      : s.auth_required
+        ? "For clients with custom headers, send Authorization: Bearer <token>. For web connectors, configure OAuth."
+        : "Local development only. Configure authentication before using a public HTTPS endpoint.";
     const cards = [
-      ["ChatGPT", ["On the web, open Settings → Plugins.", "Choose + → Add custom MCP server.", "Name it Hivemind and paste the MCP URL (public HTTPS).", "Pick the authentication the server uses, confirm, then Create.", "In a new chat type @ and select Hivemind. Custom MCP servers are listed for Business, Enterprise, and Edu workspaces."]],
-      ["Gemini", ["On a computer, open gemini.google.com → Settings → Connected Apps.", "Under Custom apps choose Add a custom app and paste the MCP URL.", "Gemini custom apps expect OAuth sign-in; for header tokens use Gemini CLI instead.", "Gemini CLI: gemini mcp add --transport http hivemind <MCP URL>."]],
-      ["Claude", ["Open Settings → Connectors → Add custom connector.", "Paste the MCP URL (public HTTPS on port 443).", "If a token is set, choose API key sign-in and send it as Authorization: Bearer.", "Claude Desktop can also run local stdio servers, but remote connectors are reached from Anthropic's cloud."]],
+      ["ChatGPT", ["On the web, open Settings → Plugins.", "Choose + → Add custom MCP server.", "Name it Hivemind and paste the MCP URL (public HTTPS).", "Pick the authentication the server uses, confirm, then Create.", "In a new chat type @ and select Hivemind. Availability depends on your account and workspace settings."]],
+      ["Gemini", ["On a computer, open gemini.google.com → Settings → Connected Apps.", "Under Custom apps choose Add a custom app and paste the MCP URL.", "For OAuth, use an issuer with dynamic client registration. For header tokens use Gemini CLI.", "Gemini CLI: gemini mcp add --transport http hivemind <MCP URL>."]],
+      ["Claude", ["Open Settings → Connectors → Add custom connector.", "Paste the MCP URL (public HTTPS on port 443).", "Select OAuth for a protected connector and authorize access.", "Claude Desktop can also run local stdio servers, but remote connectors are reached from Anthropic's cloud."]],
       ["Grok", ["Open grok.com/connectors.", "Choose New Connector → Custom.", "Paste the public HTTPS MCP URL and finish any authentication.", "Grok Bot: add the same remote MCP URL as a custom connector if your workspace allows it."]],
     ];
     $("#connect-cards").innerHTML = cards.map(([name, steps]) =>

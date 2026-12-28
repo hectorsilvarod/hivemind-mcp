@@ -4,38 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hivemind · Shared AI Brain</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+  <link rel="icon" href="/static/mark.svg">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body data-view="simple">
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🧠</span>
-      <div>
-        <h1>Hivemind</h1>
-        <p class="muted">Shared Git-backed brain + AI War Room</p>
-      </div>
+      <img src="/static/mark.svg" alt="" width="38" height="38">
+      <h1>Hivemind</h1>
     </div>
-    <div class="status-pills" id="status-pills"></div>
+    <div class="status-pills advanced" id="status-pills"></div>
+    <div class="switch" role="group" aria-label="Dashboard view">
+      <button data-view="simple" aria-pressed="true">Simple</button>
+      <button data-view="advanced" aria-pressed="false">Advanced</button>
+    </div>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="brain" role="tab">Shared Brain</button>
-    <button class="tab" data-tab="war" role="tab">AI War Room</button>
-    <button class="tab" data-tab="tasks" role="tab">Handoff Board</button>
-    <button class="tab" data-tab="connect" role="tab">Connect AIs</button>
+  <nav class="tabs" aria-label="Workspace">
+    <button class="tab active" data-tab="brain"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>Shared Brain</button>
+    <button class="tab" data-tab="war"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2q0 10 10 10-10 0-10 10 0-10-10-10Q12 12 12 2ZM19 2v5m-2.5-2.5h5"/></svg>AI War Room</button>
+    <button class="tab" data-tab="tasks"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 3h16a1 1 0 011 1v16a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1ZM8 8v8m4-8v4m4-4v6"/></svg>Handoff Board</button>
+    <button class="tab" data-tab="connect"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-2 2M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l2-2"/></svg>Connect AIs</button>
   </nav>
 
   <main>
     <!-- Shared Brain -->
     <section id="tab-brain" class="panel active">
-      <div class="grid-2">
-        <div class="card">
+      <div class="grid-2 composer">
+        <div class="card editor">
           <h2>Add a memory</h2>
           <form id="add-form" class="stack">
-            <textarea id="add-text" rows="3" maxlength="1000" placeholder="One short fact, preference, or decision…" required></textarea>
+            <textarea id="add-text" aria-label="Memory" rows="3" maxlength="1000" placeholder="One short fact, preference, or decision…" required></textarea>
             <div class="row">
-              <label>Source
+              <label class="advanced">Source
                 <select id="add-source">
                   <option value="user">user</option>
                   <option value="chatgpt">chatgpt</option>
@@ -45,7 +46,7 @@
                   <option value="war-room">war-room</option>
                 </select>
               </label>
-              <label>Category
+              <label class="advanced">Category
                 <input id="add-category" list="category-list" value="notes" placeholder="notes, profile, decisions, or a project">
                 <datalist id="category-list">
                   <option value="notes"></option>
@@ -58,10 +59,10 @@
           </form>
         </div>
         <div class="card">
-          <h2>Search &amp; filter</h2>
+          <h2>Find a memory</h2>
           <div class="stack">
-            <input id="search-q" type="search" placeholder="Search memories…">
-            <div class="chips" id="source-chips">
+            <input id="search-q" aria-label="Search memories" type="search" placeholder="Search memories…">
+            <div class="chips advanced" id="source-chips">
               <button class="chip active" data-source="">all</button>
               <button class="chip" data-source="chatgpt">chatgpt</button>
               <button class="chip" data-source="gemini">gemini</button>
@@ -72,7 +73,7 @@
             </div>
             <div class="row">
               <button class="btn" id="undo-btn" title="Revert the most recent change">↩ Undo last change</button>
-              <button class="btn ghost" id="history-btn">Git history</button>
+              <button class="btn ghost advanced" id="history-btn">Git history</button>
             </div>
           </div>
         </div>
@@ -85,7 +86,7 @@
         <div id="brain-list" class="list"></div>
       </div>
 
-      <div class="card hidden" id="history-card">
+      <div class="card hidden advanced" id="history-card">
         <div class="card-head">
           <h2>Git history</h2>
           <button class="btn ghost" id="history-close">Close</button>
@@ -98,7 +99,8 @@
     <section id="tab-war" class="panel">
       <div class="card">
         <h2>Ask the AI War Room</h2>
-        <p class="muted">Stage 1: every model answers independently in parallel. Stage 2: anonymous cross-critique and ranking. Stage 3: one synthesized verdict.</p>
+        <p class="muted advanced">Stage 1: every model answers independently in parallel. Stage 2: anonymous cross-critique and ranking. Stage 3: one synthesized verdict.</p>
+        <p class="muted">Live runs send your question and relevant memories to the selected providers. Choose Demo for offline use.</p>
         <form id="war-form" class="stack">
           <textarea id="war-question" rows="3" placeholder="What should the council decide?" required></textarea>
           <div class="row">
@@ -110,7 +112,7 @@
                 <option value="direct">Direct provider keys</option>
               </select>
             </label>
-            <label class="grow">Models (optional, comma-separated)
+            <label class="grow advanced">Models (optional, comma-separated)
               <input id="war-models" placeholder="e.g. openai/gpt-4o, google/gemini-2.5-flash">
             </label>
             <label class="check"><input type="checkbox" id="war-save" checked> Save verdict to brain</label>
@@ -135,7 +137,7 @@
           <input id="task-title" placeholder="Task title" required maxlength="200">
           <textarea id="task-prompt" rows="2" placeholder="What should the other AIs work on?" required></textarea>
           <div class="row">
-            <label>Created by
+            <label class="advanced">Created by
               <select id="task-by">
                 <option value="user">user</option>
                 <option value="chatgpt">chatgpt</option>
@@ -168,19 +170,19 @@
         <p class="muted" id="auth-note"></p>
         <p class="muted">Cloud AI apps (ChatGPT, Gemini, Claude, Grok) connect from their own servers, so they need a public HTTPS address. Expose this local server with a tunnel and set <code>HIVEMIND_API_TOKEN</code> before doing so.</p>
       </div>
-      <div class="grid-2" id="connect-cards"></div>
+      <div class="grid-2 advanced" id="connect-cards"></div>
     </section>
   </main>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" role="status" class="toast hidden"></div>
   <dialog id="token-dialog">
     <form method="dialog" class="stack">
       <h2>Access token required</h2>
       <p class="muted">This server requires <code>HIVEMIND_API_TOKEN</code>. Paste it to use the dashboard. It stays in this browser only.</p>
-      <input id="token-input" type="password" autocomplete="off">
+      <input id="token-input" required aria-label="Access token" type="password" autocomplete="off">
       <button class="btn primary" value="ok">Unlock</button>
     </form>
   </dialog>
-  <script src="/static/app.js"><\/script>
+  <script src="/static/app.js"></script>
 </body>
 </html>
