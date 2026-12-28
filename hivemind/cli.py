@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"hivemind-mcp dashboard: http://{host}:{port}/")
         print(f"hivemind-mcp MCP endpoint: http://{host}:{port}/mcp")
         print(f"Brain data directory: {settings.data_dir}")
-        uvicorn.run(app, host=host, port=port, log_level="info")
+        uvicorn.run(app, host=host, port=port, proxy_headers=False, log_level="info")
         return 0
 
     brain = Brain(settings.data_dir)

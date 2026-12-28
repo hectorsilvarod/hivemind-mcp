@@ -242,3 +242,39 @@ def test_invalid_synthesis_fields(brain, monkeypatch):
     result = run(room.run("question"))["stage3_synthesis"]
     assert result["verdict"] == "Yes" and result["agreement_score"] == 1
     assert result["next_steps"] == result["key_disagreements"] == []
+
+
+@pytest.mark.parametrize("code, retry, delays", [
+    (429, "1", [1, 1]), (503, None, [.25, .5]), (500, "bad", [.25, .5]),
+    (429, "300", []), (401, None, []),
+])
+def test_retry_bounds(code, retry, delays, monkeypatch):
+    from hivemind.war_room import _post_json
+    waits = []
+    calls = []
+    async def pause(seconds):
+        waits.append(seconds)
+    monkeypatch.setattr(asyncio, "sleep", pause)
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(code, headers={"Retry-After": retry} if retry else {})
+
+    async def send():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await _post_json(client, "https://provider.example", {}, {})
+    with pytest.raises(httpx.HTTPStatusError):
+        run(send())
+    assert waits == delays and len(calls) == len(delays) + 1
+
+
+def test_concurrent_replay(brain):
+    room = WarRoom(brain)
+    async def exercise():
+        async def submit(question="example"):
+            return await room.run(question, mode="demo", save_to_brain=True, idempotency_key="unique")
+        first, second = await asyncio.gather(submit(), submit())
+        assert first == second == await submit()
+        with pytest.raises(WarRoomError):
+            await submit("different")
+        assert len(brain.list_entries()) == 1
+    run(exercise())

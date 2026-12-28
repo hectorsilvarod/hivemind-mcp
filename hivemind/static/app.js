@@ -242,11 +242,12 @@
   $("#war-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const btn = $("#war-run");
+    if (btn.disabled) return;
     btn.disabled = true; btn.textContent = "Deliberating…";
     try {
       const models = $("#war-models").value.split(",").map((m) => m.trim()).filter(Boolean);
       const s = await api("/api/war-room", { method: "POST", body: JSON.stringify({
-        question: $("#war-question").value, mode: $("#war-mode").value, models: advanced() ? models : [], save_to_brain: $("#war-save").checked }) });
+        idempotency_key: crypto.randomUUID?.(), question: $("#war-question").value, mode: $("#war-mode").value, models: advanced() ? models : [], save_to_brain: $("#war-save").checked }) });
       renderWar(s);
       loadWarHistory(); loadStatus();
     } catch (e) { toast(e.message, true); }

@@ -105,6 +105,8 @@ Use Authorization: Bearer or X-API-Key for clients with custom headers. Legacy t
 
 ### Optional OAuth 2.1 for web connectors
 
+Follow the [Auth0, proxy and client setup guide](docs/oauth-setup.md).
+
 Hivemind serves one private brain. It acts as a protected resource and delegates sign-in, consent, registration, authorization codes and refresh tokens to an external authorization server. Install with `pip install -e ".[oauth]"`. Export all four variables below, alongside the separate dashboard token above. The application reads the process environment. It does not automatically load .env.
 
 | Variable | Required value |
@@ -114,7 +116,7 @@ Hivemind serves one private brain. It acts as a protected resource and delegates
 | HIVEMIND_OAUTH_JWKS | Trusted HTTPS signing key endpoint for that issuer |
 | HIVEMIND_OAUTH_SUBJECT | Exact permitted account subject (sub), stored privately |
 
-Configure the issuer for authorization code with PKCE S256, RFC 8414 discovery, resource indicators, exact callback URLs and an API-specific scope named `hivemind`. Issue short-lived RS256 JWT access tokens with a key ID, exp, iss, sub, the exact resource URL as aud, and a space-separated scope claim. Grant that scope only to the owner. Opaque tokens and other signing algorithms are unsupported. OAuth replaces static MCP credentials while REST still requires the separate API token.
+Configure the issuer for authorization code with PKCE S256, RFC 8414 discovery, resource indicators, exact callback URLs and an API-specific scope named `hivemind`. Issue short-lived RS256 JWT access tokens with exp, iss, sub and the exact resource URL as aud. Scope can be a space-delimited string or list in scope or scp. Use kid during key rotation. ES256 and a maximum token lifetime are opt-in. Grant access only to the owner. OAuth replaces static MCP credentials while REST still requires the separate API token.
 
 Preserve Host, HTTPS scheme and Authorization at the trusted reverse proxy. Publish /mcp and both /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp. Keep REST and dashboard routes private where possible. Check that a request without credentials gets a 401 Bearer challenge and the metadata points at the intended issuer. An unsupported GET stream returns 405 after authentication. Use POST with application/json and Accept: application/json, text/event-stream. This stateless server responds with JSON, accepts notifications with 202 and negotiates up to 2025-11-25. No session ID or persistent stream is needed.
 
@@ -147,6 +149,12 @@ The War Room runs three stages:
 3. **Synthesis.** A chair model writes the final verdict, an agreement score, key disagreements, and next steps. Optionally the verdict is saved into decisions.md.
 
 If one model fails, the debate continues with the others. If the synthesis step fails, the top-ranked answer is shown instead.
+
+### Retrying a debate
+
+Use one unique Idempotency-Key header on REST or idempotency_key in the POST body or war_room_run arguments. Reuse it only for retries with identical inputs. Use 1–128 letters, digits, periods, underscores, colons or hyphens. The single server process shares concurrent requests and remembers completed sessions for ten minutes, up to 128 keys. A restart or separate worker loses this protection. Check history before retrying across restarts. A new intentional run needs a new key.
+
+Provider calls retry HTTP 429 and 5xx up to twice with 250 and 500 ms backoff. Longer Retry-After values take precedence up to five seconds. Longer waits stop retries. Timeouts and other HTTP failures are not retried automatically. An upstream failure can occur after billing.
 
 ### Choosing how it runs
 
