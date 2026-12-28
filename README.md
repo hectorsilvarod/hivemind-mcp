@@ -101,39 +101,30 @@ export HIVEMIND_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_url
 hivemind serve --host 127.0.0.1 --port 8765
 ~~~
 
-Clients can send the token as Authorization: Bearer <token> or X-API-Key: <token>. Apps that only let you paste a URL can use https://your-tunnel-address/mcp/<token> instead.
+Use Authorization: Bearer or X-API-Key for clients with custom headers. Legacy token URLs can expose credentials in logs and history. Avoid them. Never forward a tokenless listener through a proxy or tunnel. The proxy can look like a local client.
 
-Without a token, the server only answers requests coming from the same computer, and hivemind serve refuses to listen on a non-local address.
+### Optional OAuth 2.1 for web connectors
 
-Tip: ask each AI to "use the hivemind brain; check it at the start of a chat and save lasting facts with brain_add, setting source to your name."
+Hivemind serves one private brain. It acts as a protected resource and delegates sign-in, consent, registration, authorization codes and refresh tokens to an external authorization server. Install with `pip install -e ".[oauth]"`. Export all four variables below, alongside the separate dashboard token above. The application reads the process environment. It does not automatically load .env.
 
-### ChatGPT
+| Variable | Required value |
+| --- | --- |
+| HIVEMIND_OAUTH_RESOURCE | Public HTTPS URL ending in /mcp at the domain root, e.g. https://brain.example/mcp |
+| HIVEMIND_OAUTH_ISSUER | Exact HTTPS issuer in the provider metadata |
+| HIVEMIND_OAUTH_JWKS | Trusted HTTPS signing key endpoint for that issuer |
+| HIVEMIND_OAUTH_SUBJECT | Exact permitted account subject (sub), stored privately |
 
-1. On the ChatGPT website, open **Settings → Plugins**.
-2. Choose **+ → Add custom MCP server**.
-3. Name it Hivemind and paste your public MCP URL.
-4. Choose the authentication option that fits (a token in the URL works for apps that cannot set headers), confirm, and create it.
-5. In a new chat, type @ and pick Hivemind.
+Configure the issuer for authorization code with PKCE S256, RFC 8414 discovery, resource indicators, exact callback URLs and an API-specific scope named `hivemind`. Issue short-lived RS256 JWT access tokens with a key ID, exp, iss, sub, the exact resource URL as aud, and a space-separated scope claim. Grant that scope only to the owner. Opaque tokens and other signing algorithms are unsupported. OAuth replaces static MCP credentials while REST still requires the separate API token.
 
-Note: OpenAI currently lists custom MCP servers for Business, Enterprise, and Edu workspaces, on the web only.
+Preserve Host, HTTPS scheme and Authorization at the trusted reverse proxy. Publish /mcp and both /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp. Keep REST and dashboard routes private where possible. Check that a request without credentials gets a 401 Bearer challenge and the metadata points at the intended issuer. An unsupported GET stream returns 405 after authentication. Use POST with application/json and Accept: application/json, text/event-stream. This stateless server responds with JSON, accepts notifications with 202 and negotiates up to 2025-11-25. No session ID or persistent stream is needed.
 
-### Gemini
+| Client | Connection checklist |
+| --- | --- |
+| [ChatGPT](https://developers.openai.com/plugins/build/auth) | Add the remote MCP server under Plugins or Apps where enabled. Choose OAuth and an issuer supporting ChatGPT client metadata (CIMD) or dynamic registration (DCR). |
+| [Claude](https://support.claude.com/en/articles/11175166) | Use Settings → Connectors → Add custom connector, OAuth, and the matching CIMD, DCR or pre-registered client option. |
+| [Gemini web](https://developers.google.com/connected-apps/mcp/oauth) | Use Connected Apps → Add a custom app on an eligible account. For automatic OAuth setup, the issuer must advertise a working registration_endpoint. CIMD alone is insufficient. Use the Google callback URLs assigned to the integration. |
 
-1. On a computer, open **gemini.google.com → Settings → Connected Apps**.
-2. Under **Custom apps**, choose **Add a custom app** and paste your public MCP URL.
-3. Gemini custom apps are available to eligible personal accounts and expect OAuth sign-in. If your setup uses a token instead, use the Gemini CLI:
-
-~~~bash
-gemini mcp add --transport http --header "Authorization: Bearer YOUR_TOKEN" hivemind https://your-public-address/mcp
-~~~
-
-### Claude
-
-1. Open **Settings → Connectors → Add custom connector**.
-2. Paste your public MCP URL. It must be HTTPS on the standard port 443.
-3. If you set a token, choose API key sign-in and send it as Authorization: Bearer.
-
-Claude reaches remote connectors from Anthropic's cloud, so localhost will not work.
+For each hosted client, sign in, list tools, read a synthetic test memory and confirm a permitted write in a disposable brain. Repeat after token expiry and verify revoked access is denied after the access token expires. Local SDK tests do not certify account eligibility, hosted callbacks or provider availability. Live debates can outlast a client timeout. Check session history before resubmitting a paid run.
 
 ### Grok
 
@@ -176,7 +167,7 @@ hivemind war-room "Which database should a small side project use?" --mode openr
 
 ## Dashboard
 
-The dashboard at / has four tabs:
+Simple is the default. Switch to Advanced for filters, history, detailed debates, model selection and connector instructions. This preference stays in the browser. Both views use the same brain and four tabs.
 
 - **Shared Brain**: memories, search, source filters, one-click undo, and a Git history viewer.
 - **AI War Room**: ask a question, pick a mode and models, and see all three stages side by side, with a "Saved to brain" badge.
@@ -196,15 +187,18 @@ The dashboard uses a small JSON API: GET /api/status, GET/POST /api/brain, GET /
 - Keep your brain folder private. It holds whatever you and your AIs save.
 - Always set HIVEMIND_API_TOKEN before exposing the server through a tunnel.
 - API keys are read from environment variables only. Copy .env.example to .env for your own values and never commit .env.
-- python scripts/privacy_scan.py checks tracked files for secrets and personal details.
+- python scripts/privacy_scan.py checks staged files for secrets and personal details. Keep names outside the repository in a private text file and set HIVEMIND_DENY_FILE to its path, or use --deny-file.
 
 ## Development
 
 ~~~bash
-pip install -e ".[dev]"
+pip install -e ".[dev,browser]"
+playwright install chromium
 pytest
 python scripts/privacy_scan.py
 ~~~
+
+For an installed Google Chrome, use BROWSER_CHANNEL=chrome instead of downloading Chromium. The browser test skips when Playwright is absent. Set DASHBOARD_SHOTS to a directory outside the repo to capture synthetic test screenshots.
 
 ## License
 

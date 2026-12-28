@@ -23,7 +23,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+oauth = ["PyJWT[crypto]>=2.12,<3"]
+dev = ["pytest>=8", "mcp>=1.25,<2", "PyJWT[crypto]>=2.12,<3"]
+browser = ["playwright>=1.50"]
 
 [project.scripts]
 hivemind = "hivemind.cli:main"
