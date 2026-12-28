@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ from pathlib import Path
 import httpx
 
 from .brain import Brain, utc_now
+from .config import load_settings
 
 DEMO_LABEL = "Demo Mode (offline simulation, no real AI models were called)"
 
@@ -108,6 +110,11 @@ def _split_models(raw: str) -> list[str]:
 
 def resolve_models(mode: str | None, models: list[str] | None) -> tuple[str, list[ModelSpec], str | None]:
     """Return (effective_mode, model specs, note)."""
+    if mode is not None and not isinstance(mode, str):
+        raise WarRoomError("Mode must be a string.")
+    if models is not None and (not isinstance(models, list) or
+                               not all(isinstance(m, str) and m.strip() for m in models)):
+        raise WarRoomError("Models must be a list of non-empty names.")
     avail = availability()
     requested = (mode or "auto").strip().lower()
     if requested not in {"auto", "demo", "openrouter", "direct"}:
@@ -169,10 +176,35 @@ def resolve_models(mode: str | None, models: list[str] | None) -> tuple[str, lis
 
 async def _post_json(client: httpx.AsyncClient, url: str, headers: dict, payload: dict) -> dict:
     resp = await client.post(url, headers=headers, json=payload)
-    if resp.status_code >= 400:
-        detail = resp.text[:300].replace("\n", " ")
-        raise RuntimeError(f"HTTP {resp.status_code}: {detail}")
-    return resp.json()
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, dict) or data.get("error"):
+        raise ValueError("Invalid response")
+    return data
+
+
+def _provider_error(exc: Exception) -> str:
+    # Never persist an upstream body, request URL, header or exception message.
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        hint = {
+            401: "Check provider credentials.",
+            403: "Check model access.",
+            404: "Check the configured model name.",
+            429: "Rate limited. Check quota or try later.",
+        }.get(status, "Try later." if status >= 500 else "Check the provider configuration.")
+        return f"HTTP {status}. {hint}"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "Provider request timed out."
+    if isinstance(exc, httpx.RequestError):
+        return "Could not reach the provider."
+    return "Provider returned an empty, blocked or invalid response."
+
+
+def _items(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [v.strip() for v in value if isinstance(v, str) and v.strip()][:10]
 
 
 async def call_model(
@@ -246,16 +278,13 @@ async def call_model(
         else:
             raise RuntimeError(f"Unsupported provider {spec.provider}")
         text = (text or "").strip()
+        text.encode("utf-8")
         if not text:
             raise RuntimeError("Model returned an empty response.")
         ok, err = True, None
     except Exception as exc:  # noqa: BLE001 - one failing model must not sink the session
         text, ok = "", False
-        err = f"{type(exc).__name__}: {exc}"[:400]
-        for env in ["OPENROUTER_API_KEY", *DIRECT_ENV.values()]:
-            secret = os.environ.get(env, "").strip()
-            if secret:
-                err = err.replace(secret, "[redacted]")
+        err = _provider_error(exc)
     latency = int((loop.time() - start) * 1000)
     return CallResult(ok=ok, text=text, error=err, latency_ms=latency)
 
@@ -321,9 +350,10 @@ def _extract_json(text: str) -> dict | None:
     for c in candidates:
         try:
             data = json.loads(c)
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
             if isinstance(data, dict):
                 return data
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
     return None
 
@@ -371,13 +401,19 @@ def _context_block(context: list[dict]) -> str:
 
 
 class WarRoom:
-    def __init__(self, brain: Brain, transport: httpx.AsyncBaseTransport | None = None, timeout: float | None = None):
+    def __init__(self, brain: Brain, transport: httpx.AsyncBaseTransport | None = None,
+                 timeout: float | None = None, max_tokens: int | None = None):
         self.brain = brain
         self.dir: Path = brain.data_dir / "war_room"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.transport = transport
-        self.timeout = timeout or float(os.environ.get("HIVEMIND_REQUEST_TIMEOUT", "90") or 90)
-        self.max_tokens = int(os.environ.get("HIVEMIND_MAX_TOKENS", "1500") or 1500)
+        settings = load_settings()
+        self.timeout = settings.request_timeout if timeout is None else timeout
+        self.max_tokens = settings.max_tokens if max_tokens is None else max_tokens
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            self.timeout = 90.0
+        if self.max_tokens <= 0:
+            self.max_tokens = 1500
 
     async def run(
         self,
@@ -480,14 +516,19 @@ class WarRoom:
 
         if synth.ok:
             parsed = _extract_json(synth.text) or {}
-            verdict = str(parsed.get("verdict") or synth.text).strip()
+            verdict = parsed.get("verdict")
+            if not isinstance(verdict, str) or not verdict.strip():
+                verdict = synth.text
+            verdict = verdict.strip()
             try:
                 agreement = float(parsed.get("agreement_score"))
+                if not math.isfinite(agreement):
+                    raise ValueError
                 agreement = max(0.0, min(1.0, agreement))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 agreement = self._agreement_from_rankings(stage2, labels)
-            disagreements = [str(d) for d in parsed.get("key_disagreements", []) if str(d).strip()][:10]
-            next_steps = [str(d) for d in parsed.get("next_steps", []) if str(d).strip()][:10]
+            disagreements = _items(parsed.get("key_disagreements"))
+            next_steps = _items(parsed.get("next_steps"))
             status = "completed"
             error = None
         else:

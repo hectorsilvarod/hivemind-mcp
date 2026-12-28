@@ -43,10 +43,14 @@ class TaskBoard:
     def _load(self) -> dict:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
+        except FileNotFoundError:
             data = {"tasks": []}
-        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
-            data = {"tasks": []}
+        except (ValueError, RecursionError) as exc:
+            raise TaskError("Unreadable task board. Restore it from history before writing.") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list) or not all(
+            isinstance(t, dict) and isinstance(t.get("id"), str) for t in data["tasks"]
+        ):
+            raise TaskError("Invalid task board. Restore it from history before writing.")
         return data
 
     def _save(self, data: dict, message: str) -> str | None:

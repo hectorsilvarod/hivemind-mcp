@@ -164,6 +164,12 @@ TOOLS: list[dict] = [
     },
 ]
 
+for tool in TOOLS:
+    hints = tool.setdefault("annotations", {})
+    hints.setdefault("readOnlyHint", False)
+    hints["destructiveHint"] = not hints["readOnlyHint"]
+    hints["openWorldHint"] = tool["name"] == "war_room_run"
+
 TOOL_NAMES = {t["name"] for t in TOOLS}
 
 
@@ -210,7 +216,7 @@ def _int(args: dict, key: str, default: int) -> int:
 
 async def call_tool(services: Services, name: str, arguments: dict | None) -> tuple[Any, bool]:
     """Run a tool. Returns (result, is_error)."""
-    args = arguments or {}
+    args = {} if arguments is None else arguments
     if not isinstance(args, dict):
         return {"error": "arguments must be an object"}, True
     brain, tasks, war = services.brain, services.tasks, services.war_room
@@ -270,12 +276,13 @@ async def call_tool(services: Services, name: str, arguments: dict | None) -> tu
             models = args.get("models")
             if models is not None and (not isinstance(models, list) or not all(isinstance(m, str) for m in models)):
                 raise ToolInputError("models must be a list of strings.")
-            return await war.run(
+            session = await war.run(
                 _str(args, "question", required=True),
                 models=models or None,
                 mode=_str(args, "mode", "auto") or "auto",
                 save_to_brain=_bool(args, "save_to_brain", False),
-            ), False
+            )
+            return session, session["status"] == "failed"
         if name == "war_room_list":
             session_id = _str(args, "session_id")
             if session_id:
