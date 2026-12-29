@@ -1,0 +1,31 @@
+# Sample GitHub Actions workflow for hivemind-mcp.
+# It lives in docs/ because it is not active here. To turn it on, copy this file
+# to .github/workflows/ci.yml (pushing that path needs a token with workflow scope).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[dev,browser]"
+      - name: Install Chromium for the dashboard browser test
+        run: playwright install --with-deps chromium
+      - name: Run tests
+        run: pytest -q
+      - name: Privacy scan
+        run: python scripts/privacy_scan.py

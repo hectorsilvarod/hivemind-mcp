@@ -17,7 +17,7 @@ It also includes:
 You need Python 3.11+ and Git.
 
 ~~~bash
-git clone https://github.com/YOUR-USERNAME/hivemind-mcp.git
+git clone https://github.com/hectorsilvarod/hivemind-mcp.git
 cd hivemind-mcp
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -28,6 +28,8 @@ hivemind serve --host 127.0.0.1 --port 8765
 Open **http://127.0.0.1:8765/** for the dashboard. The MCP endpoint is **http://127.0.0.1:8765/mcp**.
 
 Your brain is stored outside the project, in ~/.hivemind-mcp/brain by default. Set HIVEMIND_DATA_DIR to put it somewhere else.
+
+Settings are read from environment variables (see [.env.example](.env.example)). Hivemind does **not** load a `.env` file by itself, so either `export` each variable in the shell that starts the server, or load the file first, for example with `set -a; source .env; set +a`.
 
 ### Try it from the command line
 
@@ -94,14 +96,16 @@ The server speaks MCP JSON-RPC 2.0 over **Streamable HTTP** at /mcp (initialize,
 Cloud AI apps connect to MCP servers **from their own servers**, not from your computer. That means:
 
 1. The server needs a **public HTTPS address**. For local testing, expose it with a tunnel, for example ngrok http 8765 or cloudflared tunnel --url http://localhost:8765.
-2. Before exposing it, **set a token** so strangers cannot read or change your brain:
+2. Before exposing it, **set a long random token** so strangers cannot read or change your brain. The command below generates one. Use a long random value like this, never a short or guessable password, because anyone on the internet can reach a public address and try to guess it:
 
 ~~~bash
 export HIVEMIND_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 hivemind serve --host 127.0.0.1 --port 8765
 ~~~
 
-Use Authorization: Bearer or X-API-Key for clients with custom headers. Legacy token URLs can expose credentials in logs and history. Avoid them. Never forward a tokenless listener through a proxy or tunnel. The proxy can look like a local client.
+`HIVEMIND_API_TOKEN` protects the dashboard and the REST API (`/api/...`). It also protects `/mcp` **unless OAuth is enabled**. When OAuth is enabled, `/mcp` accepts only OAuth sign-ins, and the dashboard and REST API keep using this separate token.
+
+Use Authorization: Bearer or X-API-Key for clients with custom headers. Legacy token URLs can expose credentials in logs and history. Avoid them, and they are switched off when OAuth is enabled. Never forward a tokenless listener through a proxy or tunnel. The proxy can look like a local client.
 
 ### Optional OAuth 2.1 for web connectors
 
@@ -125,6 +129,8 @@ Preserve Host, HTTPS scheme and Authorization at the trusted reverse proxy. Publ
 | [ChatGPT](https://developers.openai.com/plugins/build/auth) | Add the remote MCP server under Plugins or Apps where enabled. Choose OAuth and an issuer supporting ChatGPT client metadata (CIMD) or dynamic registration (DCR). |
 | [Claude](https://support.claude.com/en/articles/11175166) | Use Settings → Connectors → Add custom connector, OAuth, and the matching CIMD, DCR or pre-registered client option. |
 | [Gemini web](https://developers.google.com/connected-apps/mcp/oauth) | Use Connected Apps → Add a custom app on an eligible account. For automatic OAuth setup, the issuer must advertise a working registration_endpoint. CIMD alone is insufficient. Use the Google callback URLs assigned to the integration. |
+
+In the custom MCP forms of the ChatGPT, Codex and Gemini apps, leave the **bearer token**, **headers** and **environment variable** fields empty when you use OAuth. Those fields are only for servers that use a fixed password. With OAuth, the app sends you to the sign-in page instead.
 
 For each hosted client, sign in, list tools, read a synthetic test memory and confirm a permitted write in a disposable brain. Repeat after token expiry and verify revoked access is denied after the access token expires. Local SDK tests do not certify account eligibility, hosted callbacks or provider availability. Live debates can outlast a client timeout. Check session history before resubmitting a paid run.
 
@@ -166,6 +172,15 @@ Provider calls retry HTTP 429 and 5xx up to twice with 250 and 500 ms backoff. L
 
 With mode auto (the default), OpenRouter is used if its key exists, otherwise direct keys, otherwise Demo Mode. Live runs call paid APIs and may cost money.
 
+**What "Demo Mode" means.** If the dashboard or a War Room result says Demo Mode, no model API key is configured on the server. The War Room still runs through all three stages, but the answers, critiques and verdict are sample text written by the program, not real AI answers. Everything else is real either way: the shared brain, the handoff board, and the connected AI apps.
+
+**How to turn on real debates with OpenRouter.**
+
+1. Create an account at [openrouter.ai](https://openrouter.ai) and create an API key. One key can reach GPT, Gemini, Grok and Claude models. Some models are free with daily limits; others need credit on the account.
+2. Set the key in the environment that starts the server, for example `export OPENROUTER_API_KEY="..."`. Keep it private and never commit it.
+3. Optionally set `HIVEMIND_OPENROUTER_MODELS` to a comma-separated list of model ids to change the lineup.
+4. Restart `hivemind serve`. The dashboard status should no longer say Demo Mode, and a new debate should be labeled with the real mode.
+
 ~~~bash
 hivemind war-room "Which database should a small side project use?" --demo
 hivemind war-room "Which database should a small side project use?" --mode openrouter --save
@@ -182,7 +197,7 @@ Simple is the default. Switch to Advanced for filters, history, detailed debates
 - **Handoff Board**: shared tasks, contributions from each AI, and resolving with an optional save to the brain.
 - **Connect AIs**: your live MCP URL and setup steps for each AI app.
 
-If HIVEMIND_API_TOKEN is set, the dashboard asks for it once and keeps it in your browser only.
+If HIVEMIND_API_TOKEN is set, the dashboard asks for it once and keeps it in your browser only. The dashboard page itself loads for anyone, but every piece of brain data it shows comes from the REST API, which requires the token.
 
 ## REST API
 
@@ -194,8 +209,42 @@ The dashboard uses a small JSON API: GET /api/status, GET/POST /api/brain, GET /
 
 - Keep your brain folder private. It holds whatever you and your AIs save.
 - Always set HIVEMIND_API_TOKEN before exposing the server through a tunnel.
-- API keys are read from environment variables only. Copy .env.example to .env for your own values and never commit .env.
+- API keys are read from environment variables only. Copy .env.example to .env for your own values, load it into the environment (it is not loaded automatically), and never commit .env.
+- Use a long random HIVEMIND_API_TOKEN, for example from `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`.
 - python scripts/privacy_scan.py checks staged files for secrets and personal details. Keep names outside the repository in a private text file and set HIVEMIND_DENY_FILE to its path, or use --deny-file.
+
+## Tested with
+
+Live-tested on December 28, 2026, with the server behind Tailscale Funnel and Auth0 OAuth using dynamic client registration (DCR):
+
+| Client | Result |
+| --- | --- |
+| Grok (Grok Bot custom connector) | Connected through OAuth. Read the brain and saved a note. |
+| ChatGPT desktop app MCP plugin (shared with Codex) | Connected through OAuth. Read the brain and saved a note that the other clients could see. |
+| Gemini Mac app (Settings → Extensions) | Connected through OAuth. Read the brain and saved a note that the other clients could see. |
+| Claude | **Not tested live.** The setup steps above come from Claude's documentation. |
+
+Menus and custom-app availability differ by app version, plan and account.
+
+## Troubleshooting
+
+- **AI apps ask you to sign in again about every 15 minutes.** Access tokens are short-lived (for example 900 seconds). In Auth0, open the API's settings and turn **Allow Offline Access** on, so clients can get refresh tokens and renew quietly. Then disconnect and reconnect each client once so it picks up a renewable login. See [docs/oauth-setup.md](docs/oauth-setup.md).
+- **Tailscale Funnel fails with a TLS error mentioning "no TailscaleVarRoot".** `tailscaled` was started without a state directory. Start it with `--statedir`, for example `tailscaled --statedir=/var/lib/tailscale` (or a folder you own when running without root), then run `tailscale funnel` again.
+- **ChatGPT or Codex says it cannot find or reach Hivemind, or tries to run `curl`.** A chat that was already open before you added the MCP server does not load the new tools, and its terminal commands may run in a sandbox without internet access. Start a **new chat** and ask it to use the Hivemind tools, for example `brain_read`.
+- **The custom MCP form asks for a bearer token or headers.** Leave those fields empty when using OAuth, then use the app's sign-in or authenticate button.
+- **The dashboard asks for a key.** That is `HIVEMIND_API_TOKEN`, the dashboard's own password. It is separate from the Auth0 login that AI apps use.
+- **The dashboard or War Room says Demo Mode.** No model API key is set, so the War Room returns sample answers. Set `OPENROUTER_API_KEY` (or a direct provider key) and restart the server.
+- **Settings in `.env` seem ignored.** Hivemind does not load `.env` automatically. Export the variables in the shell that starts the server.
+- **A request from the public address is rejected with 403 Invalid origin.** Set `HIVEMIND_ALLOWED_ORIGINS` to the exact public origin. See [docs/oauth-setup.md](docs/oauth-setup.md).
+
+## Limitations
+
+- One server holds one private brain for one owner. There are no separate user accounts or per-AI permissions.
+- The `source` label on a memory (chatgpt, gemini, grok, claude, and so on) is reported by the client. It is not verified against who signed in.
+- The server is meant to run as a single process. War Room retry protection (idempotency keys) is kept in memory and is lost on restart.
+- Live War Room debates need a model API key and can cost money. Without keys, the War Room runs in Demo Mode.
+- Cloud AI apps need a public HTTPS address. Hivemind does not provide hosting or a tunnel itself.
+- OAuth needs the `oauth` extra and an external sign-in provider such as Auth0.
 
 ## Development
 
@@ -204,9 +253,10 @@ pip install -e ".[dev,browser]"
 playwright install chromium
 pytest
 python scripts/privacy_scan.py
+python scripts/privacy_scan.py --deny-file /path/outside/the/repo/deny.txt
 ~~~
 
-For an installed Google Chrome, use BROWSER_CHANNEL=chrome instead of downloading Chromium. The browser test skips when Playwright is absent. Set DASHBOARD_SHOTS to a directory outside the repo to capture synthetic test screenshots.
+For an installed Google Chrome, use BROWSER_CHANNEL=chrome instead of downloading Chromium. The browser test skips when Playwright is absent, but fails if Playwright is installed and no browser can be launched. A sample GitHub Actions workflow is in [docs/ci-workflow.yml](docs/ci-workflow.yml); copy it to `.github/workflows/ci.yml` to turn it on. Set DASHBOARD_SHOTS to a directory outside the repo to capture synthetic test screenshots.
 
 ## License
 
